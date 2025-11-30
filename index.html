@@ -1,0 +1,1053 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Spare Part — Inventory Manager</title>
+
+  <!-- Tailwind CDN: using default blue-gray-ish utilities; production note: replace with JIT build for performance if needed -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Libraries (same ones used in prior versions) -->
+  <script type="module" src="https://unpkg.com/@zxing/library@latest?module"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.25/jspdf.plugin.autotable.min.js"></script>
+
+  <style>
+    /* small helper styles */
+    .toast {
+      position: fixed;
+      left: 16px;
+      bottom: 80px;
+      z-index: 60;
+      background: rgba(15,23,42,0.95);
+      color: white;
+      padding: 10px 12px;
+      border-radius: 8px;
+      display:flex;
+      gap:8px;
+      align-items:center;
+    }
+    .label-print-area { page-break-after: always; }
+    @media print {
+      body * { visibility: hidden; }
+      .label-print-area, .label-print-area * { visibility: visible; }
+      .label-print-area { position: absolute; left: 0; top: 0; width: 100%; }
+    }
+    /* small visual for editable cells */
+    .editable-cell { cursor: pointer; }
+  </style>
+</head>
+<body class="bg-slate-50 min-h-screen antialiased text-slate-800">
+
+  <!--
+    Header & top tabs (desktop).
+    On small screens the header collapses and a bottom nav is used instead.
+  -->
+  <header class="max-w-6xl mx-auto p-4 md:p-6 flex items-center justify-between gap-4">
+    <div class="flex items-center gap-3">
+      <div class="bg-slate-800 text-white rounded-lg w-10 h-10 flex items-center justify-center text-lg font-semibold">SP</div>
+      <div>
+        <h1 class="text-lg md:text-2xl font-semibold">Spare Part — Inventory Manager</h1>
+        <p class="text-xs text-slate-500 hidden md:block">Frontend-only • localStorage • mobile-friendly</p>
+      </div>
+    </div>
+
+    <!-- Desktop tab buttons (hidden on small screens via hidden class) -->
+    <nav class="hidden md:flex items-center gap-2">
+      <button class="tab-btn px-4 py-2 rounded bg-slate-700 text-white" data-tab="dashboard">Dashboard</button>
+      <button class="tab-btn px-4 py-2 rounded bg-slate-100 text-slate-700" data-tab="inventory">Inventory</button>
+      <button class="tab-btn px-4 py-2 rounded bg-slate-100 text-slate-700" data-tab="sales">Sales</button>
+      <button class="tab-btn px-4 py-2 rounded bg-slate-100 text-slate-700" data-tab="analytics">Analytics</button>
+    </nav>
+
+    <!-- Mobile quick button (optional) -->
+    <div class="md:hidden">
+      <button id="mobileMenuBtn" class="p-2 bg-slate-100 rounded" hidden>Menu</button>
+    </div>
+  </header>
+
+  <!--
+    Main container
+    - Uses responsive padding and max width.
+    - All main content lives inside one centered container.
+  -->
+  <main class="max-w-6xl mx-auto px-4 md:px-6 pb-28"> <!-- pb-28 leaves space for mobile bottom nav -->
+    <!-- Card wrapper with subtle shadow -->
+    <section class="bg-white rounded-2xl shadow-sm p-4 md:p-6">
+
+      <!-- ========== Dashboard Tab ========== -->
+      <div id="tab-dashboard" class="tab-content">
+        <!-- Dashboard cards: responsive grid -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-4">
+          <div class="p-4 rounded-xl bg-slate-50 border">
+            <p class="text-sm text-slate-500">Total Inventory Items</p>
+            <p id="dash-total-items" class="text-2xl md:text-3xl font-semibold">0</p>
+          </div>
+          <div class="p-4 rounded-xl bg-slate-50 border">
+            <p class="text-sm text-slate-500">Total Items Sold</p>
+            <p id="dash-items-sold" class="text-2xl md:text-3xl font-semibold">0</p>
+          </div>
+          <div class="p-4 rounded-xl bg-slate-50 border">
+            <p class="text-sm text-slate-500">Total Revenue (₹)</p>
+            <p id="dash-revenue" class="text-2xl md:text-3xl font-semibold">₹0</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="p-4 rounded-xl bg-slate-50 border">
+            <h3 class="font-semibold mb-2">Remaining Inventory Value</h3>
+            <p id="dash-inventory-value" class="text-xl md:text-2xl font-medium">₹0</p>
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-50 border">
+            <h3 class="font-semibold mb-2">Quick Search Inventory</h3>
+            <input id="dash-search" placeholder="search by name or id" class="w-full border p-2 rounded" />
+            <div id="dash-search-result" class="mt-3 text-sm text-slate-700"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ========== Inventory Tab ========== -->
+      <div id="tab-inventory" class="hidden tab-content">
+        <!-- Responsive form + controls -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
+          <!-- Add part form spans 2 columns on large screens -->
+          <div class="lg:col-span-2 p-4 rounded-xl border bg-white">
+            <h3 class="font-semibold mb-3">Add New Part</h3>
+            <!-- Using grid to stack fields on mobile and 2-col on sm+ -->
+            <form id="addPartForm" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input id="p_name" placeholder="Part Name" class="border p-2 rounded" required />
+              <input id="p_supplier" placeholder="Supplier" class="border p-2 rounded" />
+              <input id="p_category" placeholder="Category" class="border p-2 rounded" />
+              <input id="p_quantity" type="number" min="1" placeholder="Quantity" class="border p-2 rounded" required />
+              <input id="p_price" type="number" step="0.01" min="0" placeholder="Price (₹)" class="border p-2 rounded" required />
+              <button class="sm:col-span-2 bg-slate-800 text-white py-2 rounded">Add Part</button>
+            </form>
+          </div>
+
+          <!-- Right column: exports, search, labels -->
+          <div class="p-4 rounded-xl border bg-white">
+            <h3 class="font-semibold mb-3">Export / Search / Labels</h3>
+            <button id="exportInventoryXLS" class="w-full bg-green-600 text-white py-2 rounded mb-2">Export Inventory (.xlsx)</button>
+            <button id="exportInventoryPDF" class="w-full bg-indigo-600 text-white py-2 rounded mb-2">Export Inventory (PDF)</button>
+            <input id="inv-search" placeholder="Search inventory by name or id" class="w-full border p-2 rounded mb-2" />
+            <button id="printLabelsBtn" class="w-full bg-slate-700 text-white py-2 rounded">Print Labels</button>
+          </div>
+        </div>
+
+        <!-- Inventory list: on small screens, we show cards; on medium+ we show table -->
+        <!-- We'll render both representations but show/hide via CSS for accessibility and simpler code -->
+        <div>
+          <!-- Table view for md+ -->
+          <div class="hidden md:block bg-white rounded-xl border overflow-x-auto">
+            <table id="inventoryTable" class="min-w-full text-sm">
+              <thead class="bg-slate-100">
+                <tr>
+                  <th class="p-3 border text-center">Sr. No.</th>
+                  <th class="p-3 border text-left">Part ID</th>
+                  <th class="p-3 border text-left">Name</th>
+                  <th class="p-3 border text-left">Supplier</th>
+                  <th class="p-3 border text-left">Category</th>
+                  <th class="p-3 border text-center">Qty</th>
+                  <th class="p-3 border text-right">Price (₹)</th>
+                  <th class="p-3 border text-right">Total (₹)</th>
+                  <th class="p-3 border text-center">Barcode</th>
+                  <th class="p-3 border text-center">Sales</th>
+		  <th class="p-3 border text-center">Delete</th>
+                </tr>
+              </thead>
+              <tbody id="inventoryBody" class="bg-white"></tbody>
+            </table>
+          </div>
+
+          <!-- Card view for small screens (smaller than md) -->
+          <div id="inventoryCardList" class="md:hidden space-y-3">
+            <!-- JS will insert cards here on mobile -->
+          </div>
+
+          <!-- Inventory totals -->
+          <div class="mt-3 flex flex-col md:flex-row justify-end gap-4">
+            <div class="text-sm text-slate-700">Total Quantity: <span id="inv-total-qty" class="font-semibold">0</span></div>
+            <div class="text-sm text-slate-700">Total Stock Value: <span id="inv-total-value" class="font-semibold">₹0</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ========== Sales Tab ========== -->
+      <div id="tab-sales" class="hidden tab-content">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+          <div class="p-4 rounded-xl border bg-white">
+            <h3 class="font-semibold mb-3">Scan / Upload Barcode</h3>
+            <div class="flex flex-wrap gap-2 items-center mb-3">
+              <button id="startCameraBtn" class="bg-slate-800 text-white py-2 px-3 rounded" hidden>Start Camera</button>
+              <button id="stopCameraBtn" class="bg-slate-100 py-2 px-3 rounded" hidden>Stop Camera</button>
+              <input id="salesFile" type="file" accept="image/*" class="py-2" />
+              <button id="scanUploadBtn" class="bg-green-600 text-white py-2 px-3 rounded">Scan Upload</button>
+              <button id="continueScanBtn" class="hidden bg-slate-100 py-2 px-3 rounded">Continue Scanning</button>
+            </div>
+
+            <div id="cameraPreview" class="hidden mb-3">
+              <video id="video" playsinline autoplay class="w-full rounded border"></video>
+            </div>
+
+            <div id="scanInfo" class="p-3 bg-slate-50 rounded border hidden"></div>
+          </div>
+
+          <div class="p-4 rounded-xl border bg-white">
+            <h3 class="font-semibold mb-3">Sales Export & Filter</h3>
+            <button id="exportSalesXLS" class="w-full bg-green-600 text-white py-2 rounded mb-2">Export Sales (.xlsx)</button>
+            <button id="exportSalesPDF" class="w-full bg-indigo-600 text-white py-2 rounded mb-2">Export Sales (PDF)</button>
+
+            <label class="block text-sm mt-2">Filter sales by date range</label>
+            <div class="flex gap-2 mt-2">
+              <input id="sales-date-from" type="date" class="border p-2 rounded w-full" />
+              <input id="sales-date-to" type="date" class="border p-2 rounded w-full" />
+            </div>
+            <input id="sales-search" placeholder="search sales (name / id)" class="border p-2 rounded w-full mt-3" />
+            <button id="applySalesFilter" class="mt-2 bg-slate-600 text-white p-2 rounded w-full">Apply Filter</button>
+          </div>
+        </div>
+
+        <!-- Sales table/card view similar to inventory -->
+        <div class="bg-white rounded-xl border overflow-x-auto">
+          <table id="salesTable" class="min-w-full text-sm">
+            <thead class="bg-slate-100">
+              <tr>
+                <th class="p-3 border text-center">Sr. No.</th>
+                <th class="p-3 border text-left">Barcode / ID</th>
+                <th class="p-3 border text-left">Part Name</th>
+                <th class="p-3 border text-center">Qty</th>
+                <th class="p-3 border text-right">Price (₹)</th>
+                <th class="p-3 border text-right">Total (₹)</th>
+                <th class="p-3 border text-center">Date & Time</th>
+                <th class="p-3 border text-center">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="salesBody" class="bg-white"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ========== Analytics Tab ========== -->
+      <div id="tab-analytics" class="hidden tab-content">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="p-4 rounded-xl border bg-white">
+            <h3 class="font-semibold mb-2">Top 5 Selling Parts</h3>
+            <canvas id="topPartsChart" height="200"></canvas>
+          </div>
+          <div class="p-4 rounded-xl border bg-white">
+            <h3 class="font-semibold mb-2">Daily Sales Trend (Revenue)</h3>
+            <canvas id="dailyTrendChart" height="200"></canvas>
+          </div>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- Mobile bottom nav (visible only on small screens) -->
+  <nav class="fixed bottom-0 left-0 right-0 bg-white border-t md:hidden z-40">
+    <div class="max-w-6xl mx-auto flex justify-around">
+      <button class="w-full py-2 text-center nav-btn" data-tab="dashboard">
+        <div class="text-sm">🏠</div>
+        <div class="text-xs">Dashboard</div>
+      </button>
+      <button class="w-full py-2 text-center nav-btn" data-tab="inventory">
+        <div class="text-sm">📦</div>
+        <div class="text-xs">Inventory</div>
+      </button>
+      <button class="w-full py-2 text-center nav-btn" data-tab="sales">
+        <div class="text-sm">🧾</div>
+        <div class="text-xs">Sales</div>
+      </button>
+      <button class="w-full py-2 text-center nav-btn" data-tab="analytics">
+        <div class="text-sm">📈</div>
+        <div class="text-xs">Analytics</div>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Toast container -->
+  <div id="toastContainer"></div>
+
+  <!-- Label modal (re-used from prior versions) -->
+  <div id="labelModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 p-4">
+    <div class="bg-white max-w-3xl w-full p-4 rounded shadow-lg">
+      <div class="flex justify-between items-center mb-3">
+        <h3 class="text-lg font-semibold">Label Sheet Generator</h3>
+        <button id="closeLabelModal" class="px-3 py-1 bg-red-100 rounded">Close</button>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <p class="text-sm text-slate-600 mb-2">Select parts and specify labels per part</p>
+          <div id="labelFormList" class="space-y-2 max-h-64 overflow-auto border rounded p-2"></div>
+          <div class="mt-3 flex gap-2">
+            <button id="previewLabelsBtn" class="bg-blue-600 text-white p-2 rounded">Preview Labels</button>
+            <button id="printLabelsNow" class="bg-green-600 text-white p-2 rounded">Print labels</button>
+          </div>
+        </div>
+        <div>
+          <p class="text-sm text-slate-600 mb-2">Preview</p>
+          <div id="labelPreviewContainer" class="border rounded p-2 max-h-64 overflow-auto bg-white"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="labelPrintArea" class="hidden label-print-area p-4"></div>
+
+  <!-- Main JS (keeps all prior app logic) -->
+  <script type="module">
+    import { BrowserBarcodeReader } from 'https://unpkg.com/@zxing/library@latest?module';
+
+    /* -----------------------
+       DOM references
+       ----------------------- */
+    const desktopTabBtns = document.querySelectorAll('.tab-btn');
+    const navBtns = document.querySelectorAll('.nav-btn');
+    const tabContents = document.querySelectorAll('.tab-content');
+
+    // Inventory
+    const inventoryBody = document.getElementById('inventoryBody');
+    const inventoryCardList = document.getElementById('inventoryCardList'); // mobile card list
+    const addPartForm = document.getElementById('addPartForm');
+    const invSearch = document.getElementById('inv-search');
+    const exportInventoryXLS = document.getElementById('exportInventoryXLS');
+    const exportInventoryPDF = document.getElementById('exportInventoryPDF');
+    const printLabelsBtn = document.getElementById('printLabelsBtn');
+
+    // Dashboard
+    const dashTotalItems = document.getElementById('dash-total-items');
+    const dashItemsSold = document.getElementById('dash-items-sold');
+    const dashRevenue = document.getElementById('dash-revenue');
+    const dashInventoryValue = document.getElementById('dash-inventory-value');
+    const dashSearch = document.getElementById('dash-search');
+    const dashSearchResult = document.getElementById('dash-search-result');
+
+    const invTotalQty = document.getElementById('inv-total-qty');
+    const invTotalValue = document.getElementById('inv-total-value');
+
+    // Sales
+    const startCameraBtn = document.getElementById('startCameraBtn');
+    const stopCameraBtn = document.getElementById('stopCameraBtn');
+    const video = document.getElementById('video');
+    const cameraPreview = document.getElementById('cameraPreview');
+    const continueScanBtn = document.getElementById('continueScanBtn');
+    const salesFile = document.getElementById('salesFile');
+    const scanUploadBtn = document.getElementById('scanUploadBtn');
+    const scanInfo = document.getElementById('scanInfo');
+
+    const exportSalesXLS = document.getElementById('exportSalesXLS');
+    const exportSalesPDF = document.getElementById('exportSalesPDF');
+    const salesBody = document.getElementById('salesBody');
+
+    const salesDateFrom = document.getElementById('sales-date-from');
+    const salesDateTo = document.getElementById('sales-date-to');
+    const salesSearch = document.getElementById('sales-search');
+    const applySalesFilter = document.getElementById('applySalesFilter');
+
+    const toastContainer = document.getElementById('toastContainer');
+
+    // Labels modal
+    const labelModal = document.getElementById('labelModal');
+    const labelFormList = document.getElementById('labelFormList');
+    const labelPreviewContainer = document.getElementById('labelPreviewContainer');
+    const labelPrintArea = document.getElementById('labelPrintArea');
+    const previewLabelsBtn = document.getElementById('previewLabelsBtn');
+    const printLabelsNow = document.getElementById('printLabelsNow');
+    const closeLabelModal = document.getElementById('closeLabelModal');
+
+    // barcode reader
+    const codeReader = new BrowserBarcodeReader();
+
+    /* -----------------------
+       App data (localStorage)
+       ----------------------- */
+    let parts = JSON.parse(localStorage.getItem('spareParts')) || [];
+    let sales = JSON.parse(localStorage.getItem('soldParts')) || [];
+
+    /* -----------------------
+       Charts
+       ----------------------- */
+    let topPartsChart = null, dailyTrendChart = null;
+
+    /* -----------------------
+       Tab behavior
+       - desktop buttons (header)
+       - mobile nav (bottom)
+       - showTab handles switching and triggers chart/dashboard updates
+       ----------------------- */
+    desktopTabBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        desktopTabBtns.forEach(b => {
+          b.classList.remove('bg-slate-700','text-white');
+          b.classList.add('bg-slate-100','text-slate-700');
+        });
+        btn.classList.remove('bg-slate-100','text-slate-700');
+        btn.classList.add('bg-slate-700','text-white');
+        const tab = btn.dataset.tab;
+        showTab(tab);
+      });
+    });
+
+    navBtns.forEach(b=>{
+      b.addEventListener('click', ()=>{
+        const tab = b.dataset.tab;
+        showTab(tab);
+        // mirror highlight on desktop header (optional)
+        desktopTabBtns.forEach(x => { x.classList.remove('bg-slate-700','text-white'); x.classList.add('bg-slate-100','text-slate-700'); });
+        const desktopBtn = document.querySelector(`.tab-btn[data-tab="${tab}"]`);
+        if(desktopBtn) { desktopBtn.classList.remove('bg-slate-100','text-slate-700'); desktopBtn.classList.add('bg-slate-700','text-white'); }
+      });
+    });
+
+    function showTab(tab) {
+      tabContents.forEach(c => c.classList.add('hidden'));
+      const el = document.getElementById('tab-' + tab);
+      if(el) el.classList.remove('hidden');
+      if(tab === 'analytics') updateCharts();
+      if(tab === 'dashboard') updateDashboard();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    /* -----------------------
+       Utilities
+       ----------------------- */
+    function saveParts(){ localStorage.setItem('spareParts', JSON.stringify(parts)); }
+    function saveSales(){ localStorage.setItem('soldParts', JSON.stringify(sales)); }
+    function genId(){ return 'SP' + Date.now(); }
+    function generateBarcodeDataURL(id){
+      const canvas = document.createElement('canvas');
+      JsBarcode(canvas, id, { format: 'CODE128', displayValue: true, height: 60, width: 2 });
+      return canvas.toDataURL('image/png');
+    }
+
+    /* -----------------------
+       Undo Toast (deleted sale)
+       - showUndoToast displays a small toast with Undo button for 7s.
+       - if undone: sale is restored and inventory reduced again.
+       ----------------------- */
+    let pendingDeletedSale = null;
+    function showUndoToast(sale) {
+      const toast = document.createElement('div');
+      toast.className = 'toast';
+      toast.innerHTML = `<div>Sale deleted: <b>${sale.name}</b> (qty: ${sale.qty})</div>`;
+      const undoBtn = document.createElement('button');
+      undoBtn.className = 'bg-white text-black px-2 py-1 rounded text-sm';
+      undoBtn.textContent = 'Undo';
+      toast.appendChild(undoBtn);
+      toastContainer.appendChild(toast);
+
+      let undone = false;
+      const timeout = setTimeout(() => {
+        if (!undone) {
+          toast.remove();
+          pendingDeletedSale = null;
+        }
+      }, 7000);
+
+      undoBtn.addEventListener('click', () => {
+        undone = true;
+        clearTimeout(timeout);
+        // restore sale record and deduct inventory
+        sales.push(sale);
+        const p = parts.find(x=>x.id === sale.id);
+        if (p) {
+          if ((p.quantity || 0) >= sale.qty) {
+            p.quantity = p.quantity - sale.qty;
+          } else {
+            p.quantity = 0;
+            alert('Warning: inventory had less items than needed to reapply the sale; inventory set to 0 for that item.');
+          }
+        }
+        saveParts(); saveSales();
+        renderInventory(invSearch.value); renderSales(); updateDashboard(); updateCharts();
+        toast.remove();
+        pendingDeletedSale = null;
+      });
+    }
+
+    /* -----------------------
+       Render Inventory
+       - On md+ we populate a table (inventoryBody).
+       - On small screens we build stacked cards into inventoryCardList.
+       - Both representations use the same `parts` data.
+       - Total column (Qty * Price) is shown with ₹ symbol.
+       ----------------------- */
+    function renderInventory(filterText='') {
+      // filter logic
+      const filtered = parts.filter(p=>{
+        if(!filterText) return true;
+        const ft = filterText.toLowerCase();
+        return (p.name && p.name.toLowerCase().includes(ft)) || (p.id && p.id.toLowerCase().includes(ft));
+      });
+
+      // compute totals across all parts
+      const totalQtyAll = parts.reduce((s,p)=>s + (p.quantity || 0), 0);
+      const totalValueAll = parts.reduce((s,p)=>s + (Number(p.price) * (p.quantity || 0)), 0);
+      invTotalQty.textContent = totalQtyAll;
+      invTotalValue.textContent = '₹' + totalValueAll.toFixed(2);
+
+      // --- Table (md+) ---
+      inventoryBody.innerHTML = '';
+      filtered.forEach((p, idx) => {
+        const itemTotal = Number(p.price) * Number(p.quantity || 0);
+        const tr = document.createElement('tr');
+        tr.dataset.id = p.id;
+        tr.innerHTML = `
+          <td class="p-3 border text-center">${idx+1}</td>
+          <td class="p-3 border">${p.id}</td>
+          <td class="p-3 border">${p.name}</td>
+          <td class="p-3 border">${p.supplier||''}</td>
+          <td class="p-3 border">${p.category||''}</td>
+          <td class="p-3 border text-center editable-cell qty-cell">${p.quantity}</td>
+          <td class="p-3 border text-right editable-cell price-cell">₹${Number(p.price).toFixed(2)}</td>
+          <td class="p-3 border text-right total-cell">₹${itemTotal.toFixed(2)}</td>
+          <td class="p-3 border text-center">
+            <img class="mx-auto" src="${p.barcode}" alt="barcode" style="max-width:120px" />
+            <div class="mt-1"><button data-id="${p.id}" class="downloadBarcode text-xs text-blue-600 underline">Download</button></div>
+          </td>
+          <td class="p-3 border text-center">
+            <button data-id="${p.id}" class="sellNow bg-rose-600 text-white px-2 py-1 rounded text-xs">Sell</button>
+	  </td>
+	  <td class="p-3 border text-center">
+            <button data-id="${p.id}" class="deletePart ml-2 bg-red-100 text-red-700 px-2 py-1 rounded text-xs">Delete</button>
+          </td>
+        `;
+        inventoryBody.appendChild(tr);
+      });
+
+      // --- Card list (mobile) ---
+      inventoryCardList.innerHTML = '';
+      filtered.forEach((p, idx) => {
+        const itemTotal = Number(p.price) * Number(p.quantity || 0);
+        const card = document.createElement('div');
+        card.className = 'bg-white border rounded-lg p-3';
+        card.dataset.id = p.id;
+        card.innerHTML = `
+          <div class="flex justify-between items-start gap-3">
+            <div>
+              <div class="font-semibold">${p.name}</div>
+              <div class="text-xs text-slate-500">${p.id} • ${p.category || ''}</div>
+              <div class="text-sm mt-2">Supplier: <span class="text-slate-700">${p.supplier||'—'}</span></div>
+            </div>
+            <div class="text-right">
+              <img src="${p.barcode}" alt="barcode" style="max-width:110px; display:block; margin-left:auto" />
+            </div>
+          </div>
+          <div class="mt-3 flex justify-between items-center gap-2 text-sm">
+            <div>Qty: <span class="font-semibold">${p.quantity}</span></div>
+            <div>Price: <span class="font-semibold">₹${Number(p.price).toFixed(2)}</span></div>
+            <div>Total: <span class="font-semibold">₹${itemTotal.toFixed(2)}</span></div>
+          </div>
+          <div class="mt-3 flex gap-2">
+            <button data-id="${p.id}" class="downloadBarcode w-1/2 text-xs text-blue-600 underline">Download</button>
+            <button data-id="${p.id}" class="sellNow w-1/2 bg-rose-600 text-white py-1 rounded text-xs">Sell</button>
+            <button data-id="${p.id}" class="deletePart w-1/2 bg-red-100 text-red-700 py-1 rounded text-xs">Delete</button>
+          </div>
+        `;
+        inventoryCardList.appendChild(card);
+      });
+
+      // Attach common events (download, delete, sell)
+      document.querySelectorAll('.downloadBarcode').forEach(btn=>{
+        btn.addEventListener('click', e=>{
+          const id = e.target.dataset.id;
+          const p = parts.find(x=>x.id===id);
+          if(!p) return;
+          const a = document.createElement('a'); a.href=p.barcode; a.download = `${p.name||p.id}_barcode.png`; a.click();
+        });
+      });
+
+      document.querySelectorAll('.deletePart').forEach(btn=>{
+        btn.addEventListener('click', e=>{
+          const id = e.target.dataset.id;
+          if(!confirm('Delete this part? (This will not change past sales)')) return;
+          parts = parts.filter(x=>x.id !== id);
+          saveParts(); renderInventory(invSearch.value); updateDashboard(); updateCharts();
+        });
+      });
+
+      document.querySelectorAll('.sellNow').forEach(btn=>{
+        btn.addEventListener('click', e=>{
+          const id = e.target.dataset.id;
+          const p = parts.find(x=>x.id===id);
+          if(!p) return alert('Part not found');
+          let q = prompt('Quantity to sell (available: '+p.quantity+')', '1');
+          if(q === null) return;
+          q = parseInt(q);
+          if(isNaN(q) || q <= 0) return alert('Invalid quantity');
+          if(q > p.quantity) return alert('Insufficient stock');
+          recordSale(p.id, p.name, q, p.price);
+          alert('Sale recorded ✅');
+        });
+      });
+
+      // Inline editing for table view (qty & price) - only needed for md+ but safe to attach generally.
+      document.querySelectorAll('.qty-cell').forEach(cell=>{
+        cell.addEventListener('dblclick', (ev)=>{
+          const td = ev.currentTarget;
+          const tr = td.closest('tr');
+          const id = tr.dataset.id;
+          const p = parts.find(x=>x.id === id);
+          if(!p) return;
+          td.innerHTML = `<input class="w-20 p-1 border rounded" id="edit-qty-${id}" type="number" min="0" value="${p.quantity}" />`;
+          const input = td.querySelector('input');
+          input.focus(); input.select();
+          function commitQty(){
+            const val = parseInt(input.value);
+            if(isNaN(val) || val < 0){ alert('Invalid quantity'); td.textContent = p.quantity; return; }
+            p.quantity = val;
+            saveParts(); renderInventory(invSearch.value); updateDashboard(); updateCharts();
+          }
+          input.addEventListener('blur', commitQty);
+          input.addEventListener('keydown', (ke)=>{
+            if(ke.key === 'Enter') input.blur();
+            if(ke.key === 'Escape') td.textContent = p.quantity;
+          });
+        });
+      });
+
+      document.querySelectorAll('.price-cell').forEach(cell=>{
+        cell.addEventListener('dblclick', (ev)=>{
+          const td = ev.currentTarget;
+          const tr = td.closest('tr');
+          const id = tr.dataset.id;
+          const p = parts.find(x=>x.id === id);
+          if(!p) return;
+          const current = Number(p.price).toFixed(2);
+          td.innerHTML = `<input class="w-24 p-1 border rounded" id="edit-price-${id}" type="number" step="0.01" min="0" value="${current}" />`;
+          const input = td.querySelector('input');
+          input.focus(); input.select();
+          function commitPrice(){
+            const val = parseFloat(input.value);
+            if(isNaN(val) || val < 0){ alert('Invalid price'); td.textContent = '₹' + Number(p.price).toFixed(2); return; }
+            p.price = val;
+            saveParts(); renderInventory(invSearch.value); updateDashboard(); updateCharts();
+          }
+          input.addEventListener('blur', commitPrice);
+          input.addEventListener('keydown', (ke)=>{
+            if(ke.key === 'Enter') input.blur();
+            if(ke.key === 'Escape') td.textContent = '₹' + Number(p.price).toFixed(2);
+          });
+        });
+      });
+    }
+
+    /* -----------------------
+       Render Sales
+       - standard table (keeps simple, mobile will horizontal scroll)
+       - delete sale restores inventory immediately and shows undo toast
+       ----------------------- */
+    function renderSales(filterOpts = {}) {
+      let list = [...sales];
+      if(filterOpts.text){
+        const ft = filterOpts.text.toLowerCase();
+        list = list.filter(s => (s.name && s.name.toLowerCase().includes(ft)) || (s.id && s.id.toLowerCase().includes(ft)));
+      }
+      if(filterOpts.from){
+        const fromTs = new Date(filterOpts.from).setHours(0,0,0,0);
+        list = list.filter(s => new Date(s.date).getTime() >= fromTs);
+      }
+      if(filterOpts.to){
+        const toTs = new Date(filterOpts.to).setHours(23,59,59,999);
+        list = list.filter(s => new Date(s.date).getTime() <= toTs);
+      }
+
+      salesBody.innerHTML = '';
+      list.forEach((s, idx) => {
+        const rowTotal = Number(s.price) * s.qty;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="p-3 border text-center">${idx+1}</td>
+          <td class="p-3 border">${s.id}</td>
+          <td class="p-3 border">${s.name}</td>
+          <td class="p-3 border text-center">${s.qty}</td>
+          <td class="p-3 border text-right">₹${Number(s.price).toFixed(2)}</td>
+          <td class="p-3 border text-right">₹${rowTotal.toFixed(2)}</td>
+          <td class="p-3 border text-center">${new Date(s.date).toLocaleString()}</td>
+          <td class="p-3 border text-center"><button data-uid="${s._uid}" class="deleteSale bg-red-100 text-red-700 px-2 py-1 rounded text-xs">Delete</button></td>
+        `;
+        salesBody.appendChild(tr);
+      });
+
+      // attach delete events
+      document.querySelectorAll('.deleteSale').forEach(btn=>{
+        btn.addEventListener('click', e=>{
+          const uid = e.target.dataset.uid;
+          if(!confirm('Delete this sale record? This will restore the sold quantity back to inventory.')) return;
+          const sIndex = sales.findIndex(x => x._uid === uid);
+          if(sIndex === -1) return alert('Sale not found');
+          const sale = sales[sIndex];
+          // restore inventory
+          const p = parts.find(x=>x.id === sale.id);
+          if(p) p.quantity = (p.quantity || 0) + sale.qty;
+          // remove sale
+          sales.splice(sIndex, 1);
+          saveParts(); saveSales();
+          renderInventory(invSearch.value); renderSales(); updateDashboard(); updateCharts();
+          pendingDeletedSale = sale;
+          showUndoToast(sale);
+        });
+      });
+    }
+
+    /* -----------------------
+       recordSale helper
+       ----------------------- */
+    function recordSale(id, name, qty, price){
+      const now = new Date().toISOString();
+      const uid = 'S' + Date.now() + Math.floor(Math.random()*1000);
+      sales.push({ id, name, qty, price, date: now, _uid: uid });
+      const p = parts.find(x=>x.id===id);
+      if(p) p.quantity = Math.max(0, p.quantity - qty);
+      saveParts(); saveSales(); renderInventory(invSearch.value); renderSales(); updateDashboard(); updateCharts();
+    }
+
+    /* -----------------------
+       Barcode scanning (camera & upload) using ZXing
+       - When barcode detected: stop camera, show result
+       - User can mark sold with qty input or resume scanning
+       ----------------------- */
+    let selectedDeviceId = null;
+    let streamStarted = false;
+
+    startCameraBtn.addEventListener('click', async ()=>{
+      try {
+        const devices = await codeReader.listVideoInputDevices();
+        if(devices && devices.length) selectedDeviceId = devices[devices.length-1].deviceId; // back camera preference
+        cameraPreview.classList.remove('hidden');
+        continueScanBtn.classList.remove('hidden');
+        await codeReader.decodeFromVideoDevice(selectedDeviceId, 'video', (result, err) => {
+          if(result){
+            codeReader.reset();
+            cameraPreview.classList.add('hidden');
+            continueScanBtn.classList.add('hidden');
+            handleDetectedBarcode(result.text);
+          }
+        });
+        streamStarted = true;
+      } catch(e){
+        alert('Camera not available or permission denied.');
+        console.error(e);
+      }
+    });
+
+    stopCameraBtn.addEventListener('click', ()=>{
+      try { codeReader.reset(); cameraPreview.classList.add('hidden'); continueScanBtn.classList.add('hidden'); streamStarted = false; } catch(e){}
+    });
+
+    continueScanBtn.addEventListener('click', async ()=>{
+      try {
+        cameraPreview.classList.remove('hidden');
+        await codeReader.decodeFromVideoDevice(selectedDeviceId, 'video', (result, err) => {
+          if(result){
+            codeReader.reset();
+            cameraPreview.classList.add('hidden');
+            continueScanBtn.classList.add('hidden');
+            handleDetectedBarcode(result.text);
+          }
+        });
+      } catch(e){ alert('Cannot continue scanning: ' + (e.message||e)); }
+    });
+
+    scanUploadBtn.addEventListener('click', async ()=>{
+      const file = salesFile.files[0];
+      if(!file) return alert('Please select an image file first.');
+      const url = URL.createObjectURL(file);
+      try {
+        const result = await codeReader.decodeFromImageUrl(url);
+        handleDetectedBarcode(result.text);
+      } catch(e){
+        alert('No barcode detected in the image. Try clearer image or different angle.');
+      } finally { URL.revokeObjectURL(url); }
+    });
+
+    function handleDetectedBarcode(value){
+      scanInfo.classList.remove('hidden');
+      const found = parts.find(p => p.id === value);
+      if(found){
+        scanInfo.innerHTML = `
+          <p class="font-semibold text-green-700">✅ Detected: ${value}</p>
+          <p><b>Name:</b> ${found.name}</p>
+          <p><b>Supplier:</b> ${found.supplier || ''}</p>
+          <p><b>Qty Available:</b> ${found.quantity}</p>
+          <p><b>Price:</b> ₹${Number(found.price).toFixed(2)}</p>
+          <div class="mt-2 flex gap-2">
+            <input id="sellQtyInput" type="number" min="1" value="1" class="border p-1 rounded w-24" />
+            <button id="confirmSell" class="bg-rose-600 text-white px-3 py-1 rounded">Mark Sold</button>
+            <button id="resumeScan" class="bg-slate-100 px-3 py-1 rounded">Continue Scanning</button>
+          </div>
+        `;
+        document.getElementById('confirmSell').addEventListener('click', ()=>{
+          const q = parseInt(document.getElementById('sellQtyInput').value);
+          if(isNaN(q) || q <= 0) return alert('Invalid qty');
+          if(q > found.quantity) return alert('Insufficient stock');
+          recordSale(found.id, found.name, q, found.price);
+          scanInfo.classList.add('hidden');
+          alert('Sale recorded ✅');
+        });
+        document.getElementById('resumeScan').addEventListener('click', async ()=>{
+          scanInfo.classList.add('hidden');
+          try {
+            cameraPreview.classList.remove('hidden');
+            await codeReader.decodeFromVideoDevice(selectedDeviceId, 'video', (result, err) => {
+              if(result){
+                codeReader.reset();
+                cameraPreview.classList.add('hidden');
+                handleDetectedBarcode(result.text);
+              }
+            });
+          } catch(e){ alert('Cannot resume scanning: ' + (e.message||e)); }
+        });
+      } else {
+        scanInfo.innerHTML = `<p class="text-red-600 font-semibold">⚠️ Barcode ${value} not found in inventory.</p>
+        <p class="mt-2">Add the part first in Inventory or use the part id.</p>
+        <div class="mt-2"><button id="resumeScan2" class="bg-slate-100 px-3 py-1 rounded">Continue Scanning</button></div>`;
+        document.getElementById('resumeScan2').addEventListener('click', async ()=>{
+          scanInfo.classList.add('hidden');
+          try {
+            cameraPreview.classList.remove('hidden');
+            await codeReader.decodeFromVideoDevice(selectedDeviceId, 'video', (result, err) => {
+              if(result){
+                codeReader.reset();
+                cameraPreview.classList.add('hidden');
+                handleDetectedBarcode(result.text);
+              }
+            });
+          } catch(e){ alert('Cannot resume scanning: ' + (e.message||e)); }
+        });
+      }
+    }
+
+    /* -----------------------
+       Form, search & export handlers
+       ----------------------- */
+    addPartForm.addEventListener('submit', e=>{
+      e.preventDefault();
+      const id = genId();
+      const name = document.getElementById('p_name').value.trim();
+      const supplier = document.getElementById('p_supplier').value.trim();
+      const category = document.getElementById('p_category').value.trim();
+      const quantity = parseInt(document.getElementById('p_quantity').value);
+      const price = parseFloat(document.getElementById('p_price').value);
+
+      if(!name || isNaN(quantity) || isNaN(price)) return alert('Please fill required fields.');
+      const barcode = generateBarcodeDataURL(id);
+      parts.push({ id, name, supplier, category, quantity, price, barcode });
+      saveParts(); renderInventory(); updateDashboard(); updateCharts();
+      addPartForm.reset();
+      showTab('inventory');
+    });
+
+    invSearch.addEventListener('input', ()=> renderInventory(invSearch.value));
+    dashSearch.addEventListener('input', ()=>{
+      const v = dashSearch.value.trim();
+      if(!v){ dashSearchResult.innerHTML = ''; return; }
+      const f = parts.find(p => (p.name && p.name.toLowerCase().includes(v.toLowerCase())) || (p.id && p.id.toLowerCase().includes(v.toLowerCase())));
+      dashSearchResult.innerHTML = f ? `<div><b>${f.name}</b> — ${f.id} — Qty: ${f.quantity} — Total: ₹${(Number(f.price)*f.quantity).toFixed(2)}</div>` : '<div class="text-red-600">Not found</div>';
+    });
+
+    // Exports (XLSX & PDF)
+    exportInventoryXLS.addEventListener('click', ()=>{
+      if(parts.length === 0) return alert('No inventory to export.');
+      const ws = XLSX.utils.json_to_sheet(parts.map(p => ({
+        id: p.id, name: p.name, supplier: p.supplier, category: p.category,
+        quantity: p.quantity, price: Number(p.price).toFixed(2), total: (Number(p.price) * Number(p.quantity)).toFixed(2)
+      })));
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Inventory');
+      XLSX.writeFile(wb, 'inventory.xlsx');
+    });
+
+    exportSalesXLS.addEventListener('click', ()=>{
+      if(sales.length === 0) return alert('No sales to export.');
+      const ws = XLSX.utils.json_to_sheet(sales.map(s=>({
+        id: s.id, name: s.name, qty: s.qty, price: Number(s.price).toFixed(2), total: (s.qty * s.price).toFixed(2), date: s.date
+      })));
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Sales');
+      XLSX.writeFile(wb, 'sales.xlsx');
+    });
+
+    exportInventoryPDF.addEventListener('click', ()=>{
+      if(parts.length === 0) return alert('No inventory to export.');
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF();
+      const head = [['#','ID','Name','Supplier','Category','Qty','Price','Total']];
+      const body = parts.map((p,i)=>[i+1,p.id,p.name,p.supplier||'',p.category||'',p.quantity,Number(p.price).toFixed(2),(Number(p.price)*p.quantity).toFixed(2)]);
+      doc.autoTable({ head, body, startY: 10, styles: { fontSize: 8 }});
+      doc.save('inventory.pdf');
+    });
+
+    exportSalesPDF.addEventListener('click', ()=>{
+      if(sales.length === 0) return alert('No sales to export.');
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF();
+      const head = [['#','ID','Name','Qty','Price','Total','Date']];
+      const body = sales.map((s,i)=>[i+1,s.id,s.name,s.qty,Number(s.price).toFixed(2),(s.qty*s.price).toFixed(2),new Date(s.date).toLocaleString()]);
+      doc.autoTable({ head, body, startY: 10, styles: { fontSize: 8 }});
+      doc.save('sales.pdf');
+    });
+
+    applySalesFilter.addEventListener('click', ()=>{
+      const opts = { text: salesSearch.value.trim(), from: salesDateFrom.value || null, to: salesDateTo.value || null };
+      renderSales(opts);
+    });
+
+    /* -----------------------
+       Dashboard & Charts
+       ----------------------- */
+    function updateDashboard(){
+      const totalItems = parts.reduce((sum, p) => sum + (p.quantity || 0), 0);
+      const itemsSold = sales.reduce((sum, s) => sum + (s.qty || 0), 0);
+      const revenue = sales.reduce((sum, s) => sum + (Number(s.price) * s.qty), 0);
+      const inventoryValue = parts.reduce((sum, p) => sum + (Number(p.price) * (p.quantity || 0)), 0);
+
+      dashTotalItems.textContent = totalItems;
+      dashItemsSold.textContent = itemsSold;
+      dashRevenue.textContent = '₹' + revenue.toFixed(2);
+      dashInventoryValue.textContent = '₹' + inventoryValue.toFixed(2);
+    }
+
+    function updateCharts(){
+      // Top 5 selling parts
+      const soldMap = {};
+      for(const s of sales) soldMap[s.id] = (soldMap[s.id] || 0) + s.qty;
+      const soldEntries = Object.entries(soldMap).map(([id, qty])=>{
+        const p = parts.find(x=>x.id===id);
+        return { id, qty, name: p ? p.name : id };
+      }).sort((a,b)=>b.qty-a.qty).slice(0,5);
+      const labelsTop = soldEntries.map(e=>e.name || e.id);
+      const dataTop = soldEntries.map(e=>e.qty);
+
+      if(!topPartsChart){
+        const ctx = document.getElementById('topPartsChart').getContext('2d');
+        topPartsChart = new Chart(ctx, {
+          type: 'bar',
+          data: { labels: labelsTop, datasets: [{ label: 'Qty Sold', data: dataTop }] },
+          options: { responsive: true, plugins: { legend: { display: false } } }
+        });
+      } else {
+        topPartsChart.data.labels = labelsTop;
+        topPartsChart.data.datasets[0].data = dataTop;
+        topPartsChart.update();
+      }
+
+      // Daily trend
+      const dayMap = {};
+      for(const s of sales){
+        const day = new Date(s.date).toISOString().slice(0,10);
+        dayMap[day] = (dayMap[day] || 0) + (Number(s.price) * s.qty);
+      }
+      const days = Object.keys(dayMap).sort();
+      const revenueSeries = days.map(d => dayMap[d]);
+
+      if(!dailyTrendChart){
+        const ctx2 = document.getElementById('dailyTrendChart').getContext('2d');
+        dailyTrendChart = new Chart(ctx2, {
+          type: 'line',
+          data: { labels: days, datasets: [{ label: 'Revenue (₹)', data: revenueSeries, fill: true, tension: 0.3 }] },
+          options: { responsive: true }
+        });
+      } else {
+        dailyTrendChart.data.labels = days;
+        dailyTrendChart.data.datasets[0].data = revenueSeries;
+        dailyTrendChart.update();
+      }
+    }
+
+    /* -----------------------
+       Label modal functionality (preview & print)
+       ----------------------- */
+    printLabelsBtn.addEventListener('click', ()=>{
+      labelFormList.innerHTML = '';
+      parts.forEach(p=>{
+        const div = document.createElement('div');
+        div.className = 'flex items-center gap-2';
+        div.innerHTML = `
+          <input type="checkbox" data-id="${p.id}" class="label-check" />
+          <div class="flex-1"><b>${p.name}</b> — ${p.id} — Qty:${p.quantity}</div>
+          <input type="number" min="1" value="1" class="label-count w-20 border p-1 rounded" data-id="${p.id}" />
+        `;
+        labelFormList.appendChild(div);
+      });
+      labelPreviewContainer.innerHTML = '';
+      labelModal.classList.remove('hidden');
+    });
+
+    closeLabelModal.addEventListener('click', ()=> labelModal.classList.add('hidden'));
+
+    previewLabelsBtn.addEventListener('click', ()=>{
+      const checked = Array.from(labelFormList.querySelectorAll('.label-check')).filter(ch => ch.checked);
+      if(checked.length === 0) return alert('Select at least one part to generate labels.');
+      labelPreviewContainer.innerHTML = '';
+      checked.forEach(ch=>{
+        const id = ch.dataset.id;
+        const countInput = labelFormList.querySelector(`.label-count[data-id="${id}"]`);
+        const count = Math.max(1, parseInt(countInput.value) || 1);
+        const p = parts.find(x=>x.id === id);
+        for(let i=0;i<count;i++){
+          const card = document.createElement('div');
+          card.className = 'border p-2 mb-2';
+          card.style.width = '180px';
+          card.innerHTML = `
+            <div style="text-align:center;">
+              <img src="${p.barcode}" style="max-width:160px; display:block; margin: 0 auto 8px;" />
+              <div style="font-weight:600">${p.name}</div>
+              <div style="font-size:12px; color:#444">${p.id}</div>
+            </div>
+          `;
+          labelPreviewContainer.appendChild(card);
+        }
+      });
+    });
+
+    printLabelsNow.addEventListener('click', ()=>{
+      labelPrintArea.innerHTML = '';
+      const checked = Array.from(labelFormList.querySelectorAll('.label-check')).filter(ch => ch.checked);
+      if(checked.length === 0) return alert('Select at least one part to generate labels.');
+      const container = document.createElement('div');
+      container.style.display = 'flex';
+      container.style.flexWrap = 'wrap';
+      container.style.gap = '8px';
+      checked.forEach(ch=>{
+        const id = ch.dataset.id;
+        const countInput = labelFormList.querySelector(`.label-count[data-id="${id}"]`);
+        const count = Math.max(1, parseInt(countInput.value) || 1);
+        const p = parts.find(x=>x.id === id);
+        for(let i=0;i<count;i++){
+          const card = document.createElement('div');
+          card.style.width = '25%';
+          card.style.padding = '6px';
+          card.style.boxSizing = 'border-box';
+          card.innerHTML = `
+            <div style="border:1px solid #ccc; padding:8px; text-align:center;">
+              <img src="${p.barcode}" style="max-width:100%; height:60px; object-fit:contain; display:block; margin: 0 auto 8px;" />
+              <div style="font-weight:600; font-size:14px">${p.name}</div>
+              <div style="font-size:11px; color:#333">${p.id}</div>
+            </div>
+          `;
+          container.appendChild(card);
+        }
+      });
+      labelPrintArea.appendChild(container);
+      labelModal.classList.add('hidden');
+      labelPrintArea.classList.remove('hidden');
+      window.print();
+      setTimeout(()=>{ labelPrintArea.classList.add('hidden'); labelPrintArea.innerHTML = ''; }, 1000);
+    });
+
+    /* -----------------------
+       Initial render & lifecycle
+       ----------------------- */
+    renderInventory(); renderSales(); updateDashboard(); updateCharts();
+    showTab('dashboard');
+
+    // save before unload
+    window.addEventListener('beforeunload', ()=>{ saveParts(); saveSales(); });
+  </script>
+</body>
+</html>
